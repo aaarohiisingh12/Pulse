@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!api.py
+!database.py
+!detection.py
+!monitor.py
