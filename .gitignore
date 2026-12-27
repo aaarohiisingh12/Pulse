@@ -12,3 +12,15 @@ dist/
 *.log
 *.pem
 *.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+.pgpass
+pgpass.conf
+.npmrc
+.coverage
+htmlcov/
+coverage/
+*.tsbuildinfo
+.vite/

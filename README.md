@@ -53,13 +53,13 @@ With Docker Compose installed and a nonempty PGPASSWORD in the root .env, run `d
 
 All routes use GET. List routes return JSON arrays. Pagination starts at offset 0 and defaults to 50 rows, with a maximum of 500. Invalid filters return 422. Database query failures return 503.
 
-| Route | Response and filters |
-| --- | --- |
-| /health | API process status |
-| /results, /history | Newest checks first. Optional exact url, status (UP or DOWN), start inclusive and end exclusive with timezone |
-| /incidents | Failed checks, with the same URL and time filters |
-| /analytics | One row per URL with check count, latest status, failures, uptime percentage and mean, minimum, maximum and interpolated p95 in milliseconds |
-| /anomalies | Per-site sample counts and scored points. Optional url. Pagination counts sites, default 10, maximum 20 |
+| Route              | Response and filters                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| /health            | API process status                                                                                                                           |
+| /results, /history | Newest checks first. Optional exact url, status (UP or DOWN), start inclusive and end exclusive with timezone                                |
+| /incidents         | Failed checks, with the same URL and time filters                                                                                            |
+| /analytics         | One row per URL with check count, latest status, failures, uptime percentage and mean, minimum, maximum and interpolated p95 in milliseconds |
+| /anomalies         | Per-site sample counts and scored points. Optional url. Pagination counts sites, default 10, maximum 20                                      |
 
 Example: `GET /history?url=https%3A%2F%2Fexample.com&start=2026-01-01T00:00:00Z&limit=20&offset=0`
 
@@ -71,10 +71,10 @@ For each URL, the API uses up to 300 recent timed checks in chronological order.
 
 Run `python evaluate.py` inside the virtual environment. The seeded experiment generates 300 Gaussian latencies (mean 200 ms, standard deviation 20 ms), trains on 250, and adds 150 ms to five fixed points in the final 50. Both detectors use the same held-out labels for evaluation.
 
-| Detector | Precision | Recall | F1 |
-| --- | ---: | ---: | ---: |
-| Isolation Forest | 0.333 | 1.000 | 0.500 |
-| Rolling three-standard-deviation rule | 1.000 | 0.800 | 0.889 |
+| Detector                              | Precision | Recall |    F1 |
+| ------------------------------------- | --------: | -----: | ----: |
+| Isolation Forest                      |     0.333 |  1.000 | 0.500 |
+| Rolling three-standard-deviation rule |     1.000 |  0.800 | 0.889 |
 
 Isolation Forest caught every injected spike and raised ten false alarms. The rolling rule missed one spike and had no false alarms. This single synthetic scenario cannot establish real-world accuracy. The model uses latency only, ignores seasonality and excludes timeouts. It retrains on demand, which limits throughput. Treat flags as prompts to investigate.
 
@@ -90,12 +90,12 @@ Set TEST_DATABASE_URL to a test PostgreSQL connection string to include the SQL 
 
 ## Deployment guide
 
-| Setting | Location | Purpose |
-| --- | --- | --- |
-| PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE | API and worker | Local PostgreSQL connection |
-| DATABASE_URL | API and worker | Hosted PostgreSQL connection string with TLS |
-| CORS_ORIGINS | API | Comma-separated dashboard origins without trailing slashes or spaces |
-| VITE_API_URL | Frontend build | Public API origin without a trailing slash. Defaults to http://127.0.0.1:8000 |
+| Setting                                        | Location       | Purpose                                                                       |
+| ---------------------------------------------- | -------------- | ----------------------------------------------------------------------------- |
+| PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE | API and worker | Local PostgreSQL connection                                                   |
+| DATABASE_URL                                   | API and worker | Hosted PostgreSQL connection string with TLS                                  |
+| CORS_ORIGINS                                   | API            | Comma-separated dashboard origins without trailing slashes or spaces          |
+| VITE_API_URL                                   | Frontend build | Public API origin without a trailing slash. Defaults to http://127.0.0.1:8000 |
 
 1. Copy the TLS-enabled PostgreSQL connection string from [Neon](https://neon.com/docs/connect/connect-from-any-app) into DATABASE_URL for both backend services. Keep secrets out of frontend variables.
 2. Create a [Render web service](https://render.com/docs/deploy-fastapi) at the repository root using Python 3.10, build command `pip install -r requirements.txt` and start command `uvicorn api:app --host 0.0.0.0 --port $PORT`. Use /health for liveness. Start the API first to initialize the table.
