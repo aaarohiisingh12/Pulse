@@ -8,7 +8,8 @@ Pulse tracks website and API availability, shows how latency changes over time, 
 
 ```mermaid
 flowchart LR
-    Worker[Python worker] -->|Concurrent GET| Sites[Websites and APIs]
+    Actions[GitHub Actions] -->|Every 15 minutes| Worker[Python worker]
+    Worker -->|Concurrent GET| Sites[Websites and APIs]
     Sites -->|Response or error| Worker
     Worker -->|One transaction per cycle| DB[(PostgreSQL)]
     UI[React dashboard] -->|GET requests| API[FastAPI]
@@ -97,9 +98,9 @@ Set TEST_DATABASE_URL to a test PostgreSQL connection string to include the SQL 
 | CORS_ORIGINS                                   | API            | Comma-separated dashboard origins without trailing slashes or spaces          |
 | VITE_API_URL                                   | Frontend build | Public API origin without a trailing slash. Defaults to http://127.0.0.1:8000 |
 
-1. Copy the TLS-enabled PostgreSQL connection string from [Neon](https://neon.com/docs/connect/connect-from-any-app) into DATABASE_URL for both backend services. Keep secrets out of frontend variables.
-2. Create a [Render web service](https://render.com/docs/deploy-fastapi) at the repository root using Python 3.10, build command `pip install -r requirements.txt` and start command `uvicorn api:app --host 0.0.0.0 --port $PORT`. Use /health for liveness. Start the API first to initialize the table.
-3. Configure one [Render background worker](https://render.com/docs/background-workers) with the same runtime, build and database, running `python -u monitor.py`. Check pricing before provisioning. Running the worker locally against Neon is also possible.
+1. Create a free [Neon PostgreSQL](https://neon.com/docs/connect/connect-from-any-app) project. Use its connection string with `sslmode=require` for both Render and GitHub Actions. Keep secrets out of frontend variables.
+2. Deploy the free [Render web service](https://render.com/docs/deploy-fastapi) defined in [render.yaml](render.yaml). Supply DATABASE_URL and CORS_ORIGINS. The API initializes the table on startup. Check /health for liveness and /results for database access.
+3. Set DATABASE_URL under GitHub repository Settings → Secrets and variables → Actions. Select **Run workflow** in [Pulse monitoring](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml) on main. Each run executes `python monitor.py --once`. The schedule targets minutes 07, 22, 37 and 52 of every UTC hour. GitHub may delay runs. Scheduled checks skip when the secret is missing. Manual runs fail in that case.
 4. Import the frontend directory into [Vercel](https://vercel.com/docs/frameworks/frontend/vite) as a Vite project. Set VITE_API_URL to the Render HTTPS origin, build with `npm run build` and publish dist. Set CORS_ORIGINS on Render to the resulting Vercel origin. Verify /results and a fresh last-check timestamp.
 
 The API is read-only and unauthenticated. Anyone with access can read monitored URLs and error messages. Use public targets without embedded credentials for a portfolio demo.

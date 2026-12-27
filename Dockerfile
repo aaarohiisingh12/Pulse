@@ -1,6 +1,6 @@
 FROM python:3.10-slim
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements-monitor.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY api.py database.py detection.py monitor.py ./
 USER 10001

@@ -1,6 +1,4 @@
-httpx==0.29.0
-psycopg[binary]==3.3.11
-python-dotenv==1.2.4
+-r requirements-monitor.txt
 fastapi==0.162.5
 uvicorn==0.54.0
 numpy==2.2.6

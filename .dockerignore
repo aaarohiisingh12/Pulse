@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!requirements-monitor.txt
 !api.py
 !database.py
 !detection.py
