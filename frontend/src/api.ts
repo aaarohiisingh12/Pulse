@@ -26,14 +26,17 @@ export type Point = {
   mean: number;
   std: number;
   anomaly: boolean;
+  baseline: boolean;
 };
 export type Model = {
   url: string;
   count: number;
   required: number;
+  training: number;
+  ready: boolean;
   points: Point[];
 };
-const api = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+export const api = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 export async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(api + path, { signal });
   if (!response.ok) throw Error("HTTP " + response.status);

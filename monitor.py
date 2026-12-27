@@ -1,12 +1,17 @@
 import argparse
 import asyncio
 import time
+import os
+import uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 
 import httpx
 import psycopg
 
-from database import save_results
+import database
+import alerts
+from targets import normalize, verified, public_address, pinned_status
 
 
 websites = [
@@ -67,69 +72,106 @@ async def check_website(client, url):
         }
 
 
+async def check_private(row):
+    ident, owner, url = row
+    host = urlsplit(normalize(url)).hostname
+    if not await asyncio.to_thread(verified, owner, host):
+        return ident, "UNVERIFIED", None
+    start = time.perf_counter()
+    try:
+        address = await asyncio.to_thread(public_address, host)
+        code = await asyncio.wait_for(pinned_status(url, address), timeout=8)
+        elapsed = round((time.perf_counter() - start) * 1000, 2)
+        return ident, "UP" if 200 <= code < 300 else "DOWN", elapsed
+    except (httpx.HTTPError, OSError, ValueError, asyncio.TimeoutError):
+        return ident, "DOWN", None
+
+
+async def public_checks(client):
+    batch_start = time.perf_counter()
+    results = await asyncio.gather(*(check_website(client, url) for url in websites))
+    total_time = (time.perf_counter() - batch_start) * 1000
+    # Display results
+    for result in results:
+
+        print(f"Website: {result['url']}")
+        print(f"Timestamp: {result['timestamp']}")
+        print(f"Status: {result['status']}")
+        print(f"Status Code: {result['status_code']}")
+
+        if result["error"]:
+            print(f"Error: {result['error']}")
+        else:
+            print(f"Response Time: {result['response_time']} ms")
+            print(f"Performance: {result['performance']}")
+
+        print("-" * 40)
+
+    print(f"Total monitoring time: {total_time:.2f} ms")
+
+    return results
+
+
+def claim(conn, run_id):
+    # A transaction-level lock also works through Neon transaction pooling.
+    if not conn.execute("SELECT pg_try_advisory_xact_lock(78421931)").fetchone()[0]:
+        return False
+    return not conn.execute("""
+        SELECT 1 FROM monitor_cycles WHERE run_id=%s
+        OR completed > now() - interval '45 seconds' LIMIT 1
+    """, (run_id,)).fetchone()
+
+
+async def cycle(client):
+    run_id = os.getenv("PULSE_RUN_ID") or str(uuid.uuid4())
+    results = None
+    try:
+        with database.connect() as conn:
+            database.initialize_table(conn)
+            if not claim(conn, run_id):
+                print("Skipped overlapping, recent or repeated cycle.")
+                return True
+            targets = conn.execute(
+                "SELECT id, owner, url FROM private_monitors WHERE active"
+            ).fetchall()
+            results, private = await asyncio.gather(
+                public_checks(client), asyncio.gather(*(check_private(row) for row in targets))
+            )
+            database.insert_results(conn, results)
+            for row in results:
+                alerts.record(conn, row["url"], row["status"])
+            for ident, status, latency in private:
+                updated = conn.execute("""
+                    UPDATE private_monitors SET last_check=clock_timestamp(),
+                        status=%s, response_time=%s WHERE id=%s AND active
+                """, (status, latency, ident)).rowcount
+                if updated and status != "UNVERIFIED":
+                    alerts.record(conn, f"Private monitor #{ident}", status)
+            conn.execute("INSERT INTO monitor_cycles(run_id) VALUES (%s)", (run_id,))
+        print(f"Saved {len(results)} public checks.")
+    except psycopg.Error:
+        if results is None:
+            await public_checks(client)
+        print("Database unavailable or transaction failed. Check database settings.")
+        return False
+
+    if alerts.configured():
+        try:
+            with database.connect() as conn:
+                alerts.deliver(conn)
+        except psycopg.Error:
+            print("Notification delivery pending.")
+    return True
+
+
 async def main(*, once=False):
-    table_initialized = False
-
     async with httpx.AsyncClient(follow_redirects=True) as client:
-
         while True:
-
-            print("\n========== PULSE MONITOR ==========\n")
-
-            # Start batch timer
-            batch_start = time.perf_counter()
-
-            # Prepare monitoring tasks
-            tasks = [
-                check_website(client, url)
-                for url in websites
-            ]
-
-            # Execute requests concurrently
-            results = await asyncio.gather(*tasks)
-
-            # Calculate total monitoring time
-            batch_end = time.perf_counter()
-            total_time = (batch_end - batch_start) * 1000
-
-            # Display results
-            for result in results:
-
-                print(f"Website: {result['url']}")
-                print(f"Timestamp: {result['timestamp']}")
-                print(f"Status: {result['status']}")
-                print(f"Status Code: {result['status_code']}")
-
-                if result["error"]:
-                    print(f"Error: {result['error']}")
-                else:
-                    print(f"Response Time: {result['response_time']} ms")
-                    print(f"Performance: {result['performance']}")
-
-                print("-" * 40)
-
-            print(f"Total monitoring time: {total_time:.2f} ms")
-
-            try:
-                # Psycopg calls are synchronous, so run them off the event loop.
-                await asyncio.to_thread(
-                    save_results, results, initialize=not table_initialized
-                )
-            except psycopg.Error as error:
-                code = f", SQLSTATE {error.sqlstate}" if error.sqlstate else ""
-                print(f"Database write failed ({type(error).__name__}{code}). "
-                      "This cycle was not saved. Check PostgreSQL and your .env settings.")
-                saved = False
-            else:
-                table_initialized = True
-                saved = True
-                print(f"Saved {len(results)} results to PostgreSQL.")
-
+            print("========== PULSE MONITOR ==========")
+            saved = await cycle(client)
             if once:
                 return saved
-
             print("Waiting 60 seconds...")
-
             await asyncio.sleep(60)
 
 

@@ -1,4 +1,44 @@
 @import "tailwindcss";
+.cadence,
+.privateRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  color: #adb9cd;
+  font-size: 13px;
+}
+.manage {
+  padding: 0 20px 20px;
+  overflow-wrap: anywhere;
+}
+.manage h2 {
+  padding-left: 0;
+}
+.manage form,
+.privateRow {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+  justify-content: stretch;
+}
+.manage input {
+  width: 100%;
+  min-width: 0;
+  background: #090b10;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 8px;
+}
+.manage fieldset {
+  min-width: 0;
+}
+.manage button {
+  width: fit-content;
+}
+footer a:hover {
+  color: var(--green);
+}
 :root {
   font-family: "Inter Variable", sans-serif;
   background: #090b10;
@@ -213,7 +253,6 @@ td span.UP {
     margin: 0 4px 10px;
   }
   aside small,
-  footer,
   header {
     display: none;
   }
@@ -221,8 +260,20 @@ td span.UP {
     display: flex;
     justify-content: space-between;
   }
-  nav button {
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    font-size: 11px;
+    padding: 5px 0 0;
+  }
+  select {
+    max-width: 42vw;
+  }
+  .cadence {
     font-size: 12px;
+  }
+  nav button {
+    font-size: 11px;
     padding: 8px 4px;
     width: auto;
     flex-direction: column;

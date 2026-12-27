@@ -11,6 +11,7 @@ from pydantic import AwareDatetime
 
 import database
 from detection import analyze
+from management import router
 
 load_dotenv()
 
@@ -23,10 +24,22 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Pulse API", lifespan=lifespan)
+app.include_router(router)
+
+
+@app.middleware("http")
+async def private_cache_policy(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/monitors"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -69,8 +82,16 @@ def incidents(options=Depends(filters)):
 
 
 @app.get("/analytics")
-def analytics(limit: Limit = 50, offset: Offset = 0):
-    return database.analytics(limit, offset)
+def analytics(limit: Limit = 50, offset: Offset = 0, start: AwareDatetime | None = None):
+    return database.analytics(limit, offset, start)
+
+
+@app.get("/monitoring")
+def monitoring():
+    return database.query("""
+        SELECT max(completed) AS last_cycle, now() AS server_time
+        FROM monitor_cycles
+    """, ())[0]
 
 
 @app.get("/anomalies")

@@ -5,3 +5,6 @@
 !database.py
 !detection.py
 !monitor.py
+!management.py
+!targets.py
+!alerts.py

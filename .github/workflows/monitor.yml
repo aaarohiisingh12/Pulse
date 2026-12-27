@@ -23,8 +23,7 @@ jobs:
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "::warning::DATABASE_URL is missing. No checks were run."
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then exit 1; fi
-            exit 0
+            exit 1
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -45,4 +44,9 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PGSSLMODE: require
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_FROM: ${{ secrets.ALERT_FROM }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+          ALERT_THRESHOLD: ${{ vars.ALERT_THRESHOLD }}
+          PULSE_RUN_ID: ${{ github.run_id }}
         run: python monitor.py --once

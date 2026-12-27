@@ -20,7 +20,19 @@ const tip = {
   borderRadius: 8,
   fontSize: 12,
 };
-export function Latency({ rows }: { rows: Check[] }) {
+const marker = (p: Model["points"][number]) =>
+  p.anomaly && p.baseline ? "#f5d267" : p.anomaly ? "#ff667d" : "#60c9ff";
+const markerKey = "Red · Isolation Forest / Blue · 3σ / Gold · both";
+export function Latency({ rows, models }: { rows: Check[]; models: Model[] }) {
+  const visible = new Set(rows.map((row) => row.url + "|" + row.timestamp));
+  const flagged = models.flatMap((m) =>
+    m.points
+      .filter(
+        (p) =>
+          (p.baseline || p.anomaly) && visible.has(m.url + "|" + p.timestamp),
+      )
+      .map((p) => ({ ...p, url: m.url })),
+  );
   const urls = [...new Set(rows.map((r) => r.url))].sort();
   const data = [...rows].reverse().map((r) => ({
     time: Date.parse(r.timestamp),
@@ -39,6 +51,7 @@ export function Latency({ rows }: { rows: Check[] }) {
           </span>
         ))}
       </div>
+      {flagged.length > 0 && <div className="legend">{markerKey}</div>}
       {rows.some((r) => r.response_time !== null) ? (
         <ResponsiveContainer width="100%" height={265}>
           <LineChart
@@ -78,6 +91,15 @@ export function Latency({ rows }: { rows: Check[] }) {
                 isAnimationActive={false}
               />
             ))}
+            {flagged.map((p) => (
+              <ReferenceDot
+                key={p.url + p.timestamp}
+                x={Date.parse(p.timestamp)}
+                y={p.response_time}
+                r={5}
+                fill={marker(p)}
+              />
+            ))}
           </LineChart>
         </ResponsiveContainer>
       ) : (
@@ -94,24 +116,33 @@ export function Models({ models }: { models: Model[] }) {
           <h2>
             {host(m.url)}{" "}
             <small>
-              {m.points.length
-                ? m.points.filter((p) => p.anomaly).length +
-                  " flagged · " +
+              {m.ready
+                ? "Ready · " +
+                  m.training +
+                  " training · " +
                   m.points.length +
                   " scored"
-                : m.count + " / " + m.required + " timed checks"}
+                : "Learning · " +
+                  m.count +
+                  " / " +
+                  m.required +
+                  " timed checks"}
             </small>
           </h2>
           {!m.points.length ? (
             <p>
-              Collecting history for Isolation Forest. Need{" "}
-              {m.required - m.count} more timed checks.
+              {m.ready
+                ? "No scored points in this time range."
+                : "Collecting history for Isolation Forest. Need " +
+                  (m.required - m.count) +
+                  " more timed checks."}
             </p>
           ) : (
             <>
               <div className="legend">
-                Latency (ms) · dashed rolling mean · red markers indicate
-                anomalies
+                {markerKey} · Dashed line shows prior mean ·{" "}
+                {m.points.filter((p) => p.anomaly).length} forest flags ·{" "}
+                {m.points.filter((p) => p.baseline).length} statistical flags
               </div>
               <ResponsiveContainer width="100%" height={230}>
                 <LineChart data={m.points} margin={{ right: 32 }}>
@@ -136,14 +167,14 @@ export function Models({ models }: { models: Model[] }) {
                     name="Prior 20 mean"
                   />
                   {m.points
-                    .filter((p) => p.anomaly)
+                    .filter((p) => p.anomaly || p.baseline)
                     .map((p) => (
                       <ReferenceDot
                         key={p.timestamp}
                         x={p.timestamp}
                         y={p.response_time}
                         r={6}
-                        fill="#ff667d"
+                        fill={marker(p)}
                       />
                     ))}
                 </LineChart>

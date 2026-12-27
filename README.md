@@ -16,16 +16,19 @@ flowchart LR
     Worker -->|Concurrent GET| Sites[Websites and APIs]
     Sites -->|Response or error| Worker
     Worker -->|One transaction per cycle| DB[(PostgreSQL)]
-    UI[React dashboard] -->|GET requests| API[FastAPI]
+    UI[React dashboard] -->|Public reads and authenticated management| API[FastAPI]
+    API -->|Verify ownership| DNS[DNS TXT]
+    Worker -->|Recheck ownership| DNS
+    Worker -->|Committed incident transitions| Email[Resend]
     API -->|Parameterized SQL| DB
     API -->|Timed samples per URL| ML[Isolation Forest]
     ML -->|Flags and rolling statistics| API
 ```
 
 - **Worker** — Edit the public URLs in `monitor.py`. HTTPX follows redirects and uses a five-second timeout. Asyncio lets requests overlap while they wait for network I/O. Each result records its UTC start time. A 2xx response counts as UP. Other HTTP responses count as DOWN and retain their latency. Network failures store an error with NULL latency and HTTP code.
-- **Storage** — `database.py` creates the table if missing. Psycopg binds dictionaries to SQL parameters and commits the batch together. The synchronous write runs in a worker thread. A failed write is reported and the batch is lost. The worker waits 60 seconds after each cycle.
+- **Storage** — `database.py` creates the table if missing. Psycopg binds dictionaries to SQL parameters and commits the batch together. A transaction lock prevents overlapping workers and the cycle timestamp commits with the data. A failed write is reported and the batch is lost. The worker waits 60 seconds after each cycle.
 - **API** — FastAPI reads stored checks independently of the worker. The latest status per URL determines active incidents. A stopped worker can leave stale status, so check the last timestamp. Uptime measures the share of recorded checks that succeeded.
-- **Dashboard** — React, TypeScript, Tailwind CSS, Recharts and Lucide run in a Vite app. Summary cards use all recorded checks for the selected sites. The chart displays the latest 500 checks and joins measured values across gaps. The site selector lists up to 500 websites.
+- **Dashboard** — React, TypeScript, Tailwind CSS, Recharts and Lucide run in a Vite app. Summary cards use recorded checks in the selected time range. The chart displays the latest 500 checks and joins measured values across gaps. The site selector lists up to 500 websites.
 
 ## Local setup
 
@@ -56,19 +59,55 @@ With Docker Compose installed and a nonempty PGPASSWORD in the root .env, run `d
 
 ## API reference
 
-All routes use GET. List routes return JSON arrays. Pagination starts at offset 0 and defaults to 50 rows, with a maximum of 500. Invalid filters return 422. Database query failures return 503.
+Public routes use GET. Private routes require a bearer key. List routes return JSON arrays. Pagination starts at offset 0 and defaults to 50 rows, with a maximum of 500. Invalid filters return 422. Database query failures return 503.
 
-| Route              | Response and filters                                                                                                                         |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| /health            | API process status                                                                                                                           |
-| /results, /history | Newest checks first. Optional exact url, status (UP or DOWN), start inclusive and end exclusive with timezone                                |
-| /incidents         | Failed checks, with the same URL and time filters                                                                                            |
-| /analytics         | One row per URL with check count, latest status, failures, uptime percentage and mean, minimum, maximum and interpolated p95 in milliseconds |
-| /anomalies         | Per-site sample counts and scored points. Optional url. Pagination counts sites, default 10, maximum 20                                      |
+| Route              | Response and filters                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| /health            | API process status                                                                                                                                                  |
+| /results, /history | Newest checks first. Optional exact url, status (UP or DOWN), start inclusive and end exclusive with timezone                                                       |
+| /incidents         | Failed checks, with the same URL and time filters                                                                                                                   |
+| /monitoring        | Last committed cycle and server time in UTC-compatible timestamps                                                                                                   |
+| /analytics         | Optional start filter. One row per URL with check count, latest status, failures, uptime percentage and mean, minimum, maximum and interpolated p95 in milliseconds |
+| /anomalies         | Per-site sample counts and scored points. Optional url. Pagination counts sites, default 10, maximum 20                                                             |
 
 Example: `GET /history?url=https%3A%2F%2Fexample.com&start=2026-01-01T00:00:00Z&limit=20&offset=0`
 
+## Reliability and incident alerts
+
+The hosted worker targets 15-minute intervals. Local continuous mode waits 60 seconds after each cycle. GitHub concurrency serializes jobs. PostgreSQL also rejects overlapping transactions, repeated GitHub run IDs and checks within 45 seconds of a completed batch. A website can be DOWN in a successfully recorded cycle. The dashboard polls every minute and warns after 30 minutes without a completed cycle. Older rows remain intact. Only new batches populate the cycle log.
+
+Compare [workflow events](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml) with [/monitoring](https://pulse-aarohi-api.onrender.com/monitoring) to diagnose gaps. A missing event means no job was recorded. A failed run needs log inspection. GitHub can delay or drop scheduled events during high load. Use Run workflow to collect a fresh sample after a gap. [GitHub scheduling reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+Email is opt-in. Set repository Actions secrets `RESEND_API_KEY`, `ALERT_FROM` (verified sender) and `ALERT_TO` (one operator inbox). Set repository variable `ALERT_THRESHOLD` to a positive integer from 1 to 999, default 3. Keep sending within your free quota. Local workers use the same names in .env. The first threshold crossing queues one email. Continued failures stay silent. The next UP queues one recovery. Private alerts use monitor IDs. Delivery retries on later cycles for up to 23 hours using the same [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys). Check worker logs for delivery failures. Enable alerts before monitoring to receive both transitions.
+
+## Private HTTPS monitors
+
+Public checks remain read-only. Each invited user has a random bearer key. For each user, generate a key locally in a protected directory with the following Python snippet. Use a fresh file name per user. Share the key privately and configure only the printed SHA-256 digest in the API's `PULSE_OWNER_HASHES` environment variable. Separate multiple digests with commas. Empty configuration disables sign-in.
+
+```python
+import hashlib
+import secrets
+
+key = secrets.token_hex(32)
+with open(".env.pulse-owner", "x") as output:
+    output.write(key)
+print(hashlib.sha256(key.encode()).hexdigest())
+```
+
+Open **Private**, enter the key and request a DNS challenge for an authorized HTTPS URL. Publish the supplied TXT record at the displayed name and keep it in place. After DNS propagation, choose **Verify and add**. The worker checks proof again each cycle. Missing proof suspends requests. Remove active monitors before revoking a user's key. Removing a monitor stops future checks and retains its last state. Private checks store only the latest result, separately from public charts and ML. Use **Refresh monitors** to update the list.
+
+| Authenticated route      | Purpose                                                  |
+| ------------------------ | -------------------------------------------------------- |
+| GET /monitors            | List the caller's active monitors                        |
+| POST /monitors/challenge | Return TXT instructions for a JSON body with a url field |
+| POST /monitors           | Verify that same URL and register it                     |
+| DELETE /monitors/{id}    | Stop an owned monitor                                    |
+
+Keys stay in React memory for the current private view. Limits are five active monitors and 15 management requests per minute per key. Targets use HTTPS on port 443 with simple paths, no credentials, queries or fragments. Pulse checks DNS TXT via Cloudflare, accepts public IPv4 destinations only, pins the checked IP for each request and uses the original hostname for TLS verification. Private checks follow no redirects and read only response headers.
+
 ## Anomaly detection
+
+See the [beginner's line-by-line ML guide](ML_GUIDE.md) for the math, training split, baseline and reproducible tests. Overview markers compare Isolation Forest with the rolling three-sigma rule. Time filters affect public analytics and chart display. Models always use the latest available training history.
 
 ![Anomaly view showing the real training history available per site](docs/anomalies.png)
 
@@ -104,10 +143,10 @@ Set TEST_DATABASE_URL to a test PostgreSQL connection string to include the SQL 
 
 1. Create a free [Neon PostgreSQL](https://neon.com/docs/connect/connect-from-any-app) project. Use its connection string with `sslmode=require` for both Render and GitHub Actions. Keep secrets out of frontend variables.
 2. Deploy the free [Render web service](https://render.com/docs/deploy-fastapi) defined in [render.yaml](render.yaml). Supply DATABASE_URL and CORS_ORIGINS. The API initializes the table on startup. Check /health for liveness and /results for database access.
-3. Set DATABASE_URL under GitHub repository Settings → Secrets and variables → Actions. Select **Run workflow** in [Pulse monitoring](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml) on main. Each run executes `python monitor.py --once`. The schedule targets minutes 07, 22, 37 and 52 of every UTC hour. GitHub may delay runs. Scheduled checks skip when the secret is missing. Manual runs fail in that case.
+3. Set DATABASE_URL under GitHub repository Settings → Secrets and variables → Actions. Select **Run workflow** in [Pulse monitoring](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml) on main. Each run executes `python monitor.py --once`. The schedule targets minutes 07, 22, 37 and 52 of every UTC hour. GitHub may delay runs. Missing configuration fails the job visibly.
 4. Import the frontend directory into [Vercel](https://vercel.com/docs/frameworks/frontend/vite) as a Vite project. Set VITE_API_URL to the Render HTTPS origin, build with `npm run build` and publish dist. Set CORS_ORIGINS on Render to the resulting Vercel origin. Verify /results and a fresh last-check timestamp.
 
-The API is read-only and unauthenticated. Anyone with access can read monitored URLs and error messages. Use public targets without embedded credentials for a portfolio demo.
+Public results are readable without authentication. Anyone with access can read monitored URLs and error messages. Use public targets without embedded credentials for a portfolio demo.
 
 ## Query your results
 

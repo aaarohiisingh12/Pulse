@@ -12,18 +12,20 @@ import {
   ChevronRight,
   ArrowLeft,
   ArrowRight,
-  Radio,
+  LockKeyhole,
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
 
-import { read, type Site, type Model, type Check } from "./api";
+import { Manage } from "./Manage";
+import { api, read, type Site, type Model, type Check } from "./api";
 import { Latency, Models, host, colors, date } from "./charts";
 const nav = [
   ["Overview", LayoutDashboard],
   ["History", History],
   ["Incidents", TriangleAlert],
   ["Anomalies", ScanLine],
+  ["Private", LockKeyhole],
 ] as const;
 const ms = (n: number | null) => (n == null ? "—" : n.toFixed(1) + " ms");
 function Metric({
@@ -100,6 +102,10 @@ function Health({
   );
 }
 function App() {
+  const [hours, setHours] = useState(0);
+  const [last, setLast] = useState<string | null>();
+  const [now, setNow] = useState(Date.now());
+  const stale = last && now - Date.parse(last) > 1800000;
   const [view, setView] = useState(0),
     [url, setUrl] = useState(""),
     [page, setPage] = useState(0),
@@ -112,21 +118,37 @@ function App() {
   }>();
   const [error, setError] = useState(false),
     [busy, setBusy] = useState(false);
-  const key = view + "|" + url + "|" + page;
+  const key = [view, url, page, hours].join("|");
   useEffect(() => {
-    const timer = setInterval(() => setRefresh((n) => n + 1), 60000);
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      setRefresh((n) => n + 1);
+    }, 60000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
     setData(undefined);
   }, [key]);
   useEffect(() => {
+    if (view === 4) return;
     const controller = new AbortController(),
       signal = controller.signal;
     const filter = url ? "&url=" + encodeURIComponent(url) : "";
+    const range = hours
+      ? "&start=" + new Date(Date.now() - hours * 3600000).toISOString()
+      : "";
     setBusy(true);
     async function load() {
-      const sites = await read<Site[]>("/analytics?limit=500", signal);
+      const [sites, cycle] = await Promise.all([
+        read<Site[]>("/analytics?limit=500" + range, signal),
+        read<{ last_cycle: string | null }>("/monitoring", signal).catch(
+          () => null,
+        ),
+      ]);
+      if (!signal.aborted) {
+        setLast(cycle?.last_cycle ?? null);
+        setNow(Date.now());
+      }
       const rows =
         view === 3
           ? []
@@ -136,11 +158,12 @@ function App() {
                 (view === 0 ? 500 : 21) +
                 "&offset=" +
                 page * 20 +
-                filter,
+                filter +
+                range,
               signal,
             );
       const models =
-        view === 3
+        view === 3 || view === 0
           ? await read<Model[]>(
               "/anomalies?limit=10&offset=" + page * 10 + filter,
               signal,
@@ -172,6 +195,12 @@ function App() {
     timed = sites.reduce((n, s) => n + s.timed, 0);
   const avg = sites.reduce((n, s) => n + (s.average ?? 0) * s.timed, 0) / timed;
   const rows = data?.rows || [];
+  const models = (data?.models ?? []).map((m) => ({
+    ...m,
+    points: m.points.filter(
+      (p) => !hours || Date.parse(p.timestamp) >= now - hours * 3600000,
+    ),
+  }));
   return (
     <>
       <aside>
@@ -193,8 +222,8 @@ function App() {
           ))}
         </nav>
         <footer>
-          <Radio size={16} />
-          Refresh every 60s
+          <a href="https://github.com/aaarohiisingh12/Pulse">GitHub ↗</a>
+          <a href={api + "/docs"}>API docs ↗</a>
         </footer>
       </aside>
       <main>
@@ -205,137 +234,187 @@ function App() {
           <span>{data && "Updated " + data.time}</span>
         </header>
         <div className="content">
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <h1>{nav[view][0]}</h1>
-            <div className="flex gap-2">
-              <select
-                aria-label="Website"
-                value={url}
-                onChange={(e) => navigate(view, e.target.value)}
-              >
-                <option value="">All websites</option>
-                {(data?.sites || []).map((s) => (
-                  <option key={s.url} value={s.url}>
-                    {host(s.url)}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="control"
-                disabled={busy}
-                aria-label="Refresh"
-                onClick={() => setRefresh((n) => n + 1)}
-              >
-                <RefreshCw className={busy ? "animate-spin" : ""} size={16} />
-              </button>
-            </div>
-          </div>
-          {error && (
-            <p role="alert">
-              Refresh failed. Check the API connection and retry.
-            </p>
-          )}
-          {!data ? (
-            !error && <p>Loading checks…</p>
-          ) : !sites.length ? (
-            <p>No checks yet. Run the monitoring worker to begin.</p>
-          ) : view === 0 ? (
-            <>
-              <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-                <Metric
-                  label="Overall uptime"
-                  value={((100 * (total - failures)) / total).toFixed(2) + "%"}
-                  icon={Activity}
-                  color={colors[0]}
-                />
-                <Metric
-                  label="Avg response time"
-                  value={ms(timed ? avg : null)}
-                  icon={Timer}
-                  color={colors[1]}
-                />
-                <Metric
-                  label="Websites up"
-                  value={sites.length - down + " / " + sites.length}
-                  icon={Globe2}
-                  color={colors[2]}
-                />
-                <Metric
-                  label="Active incidents"
-                  value={String(down)}
-                  icon={TriangleAlert}
-                  color={colors[3]}
-                />
-              </div>
-              <Latency rows={rows} />
-              <Health sites={sites} select={(s) => navigate(1, s)} />
-            </>
+          {view === 4 ? (
+            <Manage />
           ) : (
             <>
-              {view === 3 ? (
-                <Models models={data.models} />
-              ) : rows.length > 0 ? (
-                <section>
-                  <h2>{view === 2 ? "Failed checks" : "Check history"}</h2>
-                  <div className="overflow-auto">
-                    <table>
-                      <thead>
-                        <tr>
-                          {[
-                            "Checked at",
-                            "Website",
-                            "Status",
-                            "HTTP",
-                            "Latency",
-                            "Error",
-                          ].map((h) => (
-                            <th key={h}>{h}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.slice(0, 20).map((r) => (
-                          <tr key={r.id}>
-                            <td>{date(r.timestamp)}</td>
-                            <td>{host(r.url)}</td>
-                            <td className={r.status}>{r.status}</td>
-                            <td>{r.status_code ?? "—"}</td>
-                            <td>{ms(r.response_time)}</td>
-                            <td>{r.error || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              ) : (
-                <p>
-                  {view === 2 ? "No failed checks." : "No checks on this page."}
+              <div className="cadence">
+                <span>Checks every 15 min · Dashboard refresh every 60 s</span>
+                <span>
+                  Last successful cycle ·{" "}
+                  {last
+                    ? date(last)
+                    : last === null
+                      ? "Awaiting first recorded cycle"
+                      : "Checking…"}
+                </span>
+              </div>
+              {stale && (
+                <p role="alert">
+                  Data is stale. No completed monitoring cycle in over 30
+                  minutes. Status reflects the last recorded checks.
                 </p>
               )}
-              <div className="flex gap-4 items-center justify-end">
-                <button
-                  className="control"
-                  aria-label="Previous page"
-                  disabled={!page}
-                  onClick={() => setPage(page - 1)}
-                >
-                  <ArrowLeft size={16} />
-                </button>
-                Page {page + 1}
-                <button
-                  className="control"
-                  aria-label="Next page"
-                  disabled={
-                    view === 3
-                      ? url !== "" || sites.length <= (page + 1) * 10
-                      : rows.length <= 20
-                  }
-                  onClick={() => setPage(page + 1)}
-                >
-                  <ArrowRight size={16} />
-                </button>
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <h1>{nav[view][0]}</h1>
+                <div className="flex gap-2 flex-wrap">
+                  <select
+                    aria-label="Time range"
+                    value={hours}
+                    onChange={(e) => {
+                      setHours(Number(e.target.value));
+                      setPage(0);
+                    }}
+                  >
+                    <option value={0}>All time</option>
+                    <option value={1}>Last hour</option>
+                    <option value={24}>Last 24 hours</option>
+                    <option value={168}>Last 7 days</option>
+                  </select>
+                  <select
+                    aria-label="Website"
+                    value={url}
+                    onChange={(e) => navigate(view, e.target.value)}
+                  >
+                    <option value="">All websites</option>
+                    {(data?.sites || []).map((s) => (
+                      <option key={s.url} value={s.url}>
+                        {host(s.url)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="control"
+                    disabled={busy}
+                    aria-label="Refresh"
+                    onClick={() => setRefresh((n) => n + 1)}
+                  >
+                    <RefreshCw
+                      className={busy ? "animate-spin" : ""}
+                      size={16}
+                    />
+                  </button>
+                </div>
               </div>
+              {error && (
+                <p role="alert">
+                  Refresh failed. Check the API connection and retry.
+                </p>
+              )}
+              {!data ? (
+                !error && (
+                  <p role="status" className="animate-pulse">
+                    Loading checks… The free API may take a moment to wake up.
+                  </p>
+                )
+              ) : !sites.length ? (
+                <p>
+                  No checks in this range. Try a longer time range or another
+                  website.
+                </p>
+              ) : view === 0 ? (
+                <>
+                  <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+                    <Metric
+                      label="Overall uptime"
+                      value={
+                        ((100 * (total - failures)) / total).toFixed(2) + "%"
+                      }
+                      icon={Activity}
+                      color={colors[0]}
+                    />
+                    <Metric
+                      label="Avg response time"
+                      value={ms(timed ? avg : null)}
+                      icon={Timer}
+                      color={colors[1]}
+                    />
+                    <Metric
+                      label="Websites up"
+                      value={sites.length - down + " / " + sites.length}
+                      icon={Globe2}
+                      color={colors[2]}
+                    />
+                    <Metric
+                      label="Active incidents"
+                      value={String(down)}
+                      icon={TriangleAlert}
+                      color={colors[3]}
+                    />
+                  </div>
+                  <Latency rows={rows} models={models} />
+                  <Health sites={sites} select={(s) => navigate(1, s)} />
+                </>
+              ) : (
+                <>
+                  {view === 3 ? (
+                    <Models models={models} />
+                  ) : rows.length > 0 ? (
+                    <section>
+                      <h2>{view === 2 ? "Failed checks" : "Check history"}</h2>
+                      <div className="overflow-auto">
+                        <table>
+                          <thead>
+                            <tr>
+                              {[
+                                "Checked at",
+                                "Website",
+                                "Status",
+                                "HTTP",
+                                "Latency",
+                                "Error",
+                              ].map((h) => (
+                                <th key={h}>{h}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.slice(0, 20).map((r) => (
+                              <tr key={r.id}>
+                                <td>{date(r.timestamp)}</td>
+                                <td>{host(r.url)}</td>
+                                <td className={r.status}>{r.status}</td>
+                                <td>{r.status_code ?? "—"}</td>
+                                <td>{ms(r.response_time)}</td>
+                                <td>{r.error || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  ) : (
+                    <p>
+                      {view === 2
+                        ? "No failed checks."
+                        : "No checks on this page."}
+                    </p>
+                  )}
+                  <div className="flex gap-4 items-center justify-end">
+                    <button
+                      className="control"
+                      aria-label="Previous page"
+                      disabled={!page}
+                      onClick={() => setPage(page - 1)}
+                    >
+                      <ArrowLeft size={16} />
+                    </button>
+                    Page {page + 1}
+                    <button
+                      className="control"
+                      aria-label="Next page"
+                      disabled={
+                        view === 3
+                          ? url !== "" || sites.length <= (page + 1) * 10
+                          : rows.length <= 20
+                      }
+                      onClick={() => setPage(page + 1)}
+                    >
+                      <ArrowRight size={16} />
+                    </button>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
