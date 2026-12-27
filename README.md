@@ -1,10 +1,10 @@
 # Pulse
 
-[Live API](https://pulse-aarohi-api.onrender.com) · [Interactive API docs](https://pulse-aarohi-api.onrender.com/docs) · [Monitoring runs](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml)
+[Live dashboard](https://pulse-aarohi-monitor.vercel.app) · [Live API](https://pulse-aarohi-api.onrender.com) · [Interactive API docs](https://pulse-aarohi-api.onrender.com/docs) · [Monitoring runs](https://github.com/aaarohiisingh12/Pulse/actions/workflows/monitor.yml)
 
 The free Render instance can take a moment to wake up after inactivity. The dashboard refreshes every minute, while GitHub Actions schedules new checks every 15 minutes.
 
-Pulse tracks website and API availability, shows how latency changes over time, and highlights unusual responses. The dashboard reads real checks from PostgreSQL and refreshes every minute.
+Pulse tracks website and API availability, shows how latency changes over time, and highlights unusual responses. The Vercel dashboard reads checks from Neon PostgreSQL through the FastAPI service on Render.
 
 ![Pulse overview showing live checks for three websites](docs/overview.png)
 
